@@ -135,7 +135,8 @@ jobs:
         if ("${{ steps.exitcode.outcome }}" -ne "failure") { throw "Exit codes are not propagated through start-shell.bat" }
     - name: Disk after install
       shell: pwsh
-      run: Get-Volume | Where-Object DriveLetter | Sort-Object DriveLetter | ForEach-Object { "  {0}:  free {1,7:N1} GB" -f $_.DriveLetter, ($_.SizeRemaining / 1GB) }
+      run: |
+        Get-Volume | Where-Object DriveLetter | Sort-Object DriveLetter | ForEach-Object { "  {0}:  free {1,7:N1} GB" -f $_.DriveLetter, ($_.SizeRemaining / 1GB) }
 
   probe-arm:
     name: Probe windows-11-arm
