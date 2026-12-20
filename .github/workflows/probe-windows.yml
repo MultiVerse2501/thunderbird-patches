@@ -1,0 +1,167 @@
+name: Probe Windows runners
+
+# Diagnostic workflow for the Windows-on-ARM64 effort (#417). It builds nothing:
+# it reports what a GitHub-hosted Windows runner offers (disk, tools, network)
+# and checks that MozillaBuild can be installed and driven headlessly.
+# To be removed once the real Windows workflow is in place.
+
+on:
+  # Manual run
+  workflow_dispatch:
+  # Run on pushes to CI branches while this file is being worked on
+  push:
+    branches: '[ci/**]'
+    paths: '.github/workflows/probe-*.yml'
+
+jobs:
+  probe:
+    name: Probe windows-2025 (x64)
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+    - name: Machine
+      shell: pwsh
+      run: |
+        $cs = Get-CimInstance Win32_ComputerSystem
+        $os = Get-CimInstance Win32_OperatingSystem
+        $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+        $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+        "CPU:            $($cpu.Name)"
+        "Logical CPUs:   $($cs.NumberOfLogicalProcessors)"
+        "RAM GB:         $([math]::Round($cs.TotalPhysicalMemory / 1GB, 1))"
+        "OS:             $($os.Caption) build $($os.BuildNumber)"
+        "Arch:           $env:PROCESSOR_ARCHITECTURE"
+        "User:           $env:USERNAME (admin=$isAdmin)"
+        "Workspace:      $env:GITHUB_WORKSPACE"
+        "Runner temp:    $env:RUNNER_TEMP"
+        "Long paths:     $((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem').LongPathsEnabled)"
+        ""
+        "Volumes:"
+        Get-Volume | Where-Object DriveLetter | Sort-Object DriveLetter | ForEach-Object {
+          "  {0}:  size {1,7:N1} GB   free {2,7:N1} GB   ({3})" -f $_.DriveLetter, ($_.Size / 1GB), ($_.SizeRemaining / 1GB), $_.FileSystemType
+        }
+        ""
+        "Pagefiles:"
+        Get-CimInstance Win32_PageFileUsage | ForEach-Object { "  {0}  allocated {1} MB, in use {2} MB" -f $_.Name, $_.AllocatedBaseSize, $_.CurrentUsage }
+        ""
+        "Defender:"
+        try { "  real-time monitoring disabled: $((Get-MpPreference).DisableRealtimeMonitoring)" } catch { "  Get-MpPreference failed: $($_.Exception.Message)" }
+    - name: Preinstalled tools
+      shell: pwsh
+      run: |
+        "On PATH:"
+        foreach ($t in 'git','python','python3','py','rustup','cargo','rustc','node','7z','hg','cmake','ninja','choco','winget','tar','curl') {
+          $c = Get-Command $t -ErrorAction SilentlyContinue
+          if ($c) { "  {0,-8} {1}" -f $t, $c.Source } else { "  {0,-8} (not on PATH)" -f $t }
+        }
+        ""
+        "Versions:"
+        "  git:     $(git --version)  autocrlf(system/global)=$(git config --system core.autocrlf)/$(git config --global core.autocrlf)"
+        "  python:  $(python --version 2>&1) arch=$(python -c 'import platform; print(platform.machine())' 2>&1)"
+        "  rustup:  $(rustup --version 2>&1 | Select-Object -First 1)"
+        "  cargo:   $(cargo --version 2>&1)"
+        "  node:    $(node --version)"
+        ""
+        "Visual Studio:"
+        Get-ChildItem "$env:ProgramFiles\Microsoft Visual Studio" -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+          Get-ChildItem $_.FullName -Directory | ForEach-Object {
+            $msvc = Join-Path $_.FullName 'VC\Tools\MSVC'
+            "  {0}" -f $_.FullName
+            if (Test-Path $msvc) { Get-ChildItem $msvc -Directory | ForEach-Object { "      toolset {0}" -f $_.Name } }
+          }
+        }
+        "Windows SDKs: $((Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Include" -ErrorAction SilentlyContinue).Name -join ', ')"
+        ""
+        "Space taken by preinstalled software (GB):"
+        foreach ($d in 'C:\hostedtoolcache','C:\Program Files\Android','C:\Program Files\dotnet','C:\Program Files\Microsoft Visual Studio','C:\Program Files\PowerShell','C:\ProgramData\chocolatey','C:\tools','C:\azure','C:\Program Files\Google','C:\Program Files (x86)\Google','C:\Program Files (x86)\Windows Kits') {
+          if (Test-Path $d) {
+            $sum = (Get-ChildItem $d -Recurse -Force -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
+            "  {0,8:N1}  {1}" -f ($sum / 1GB), $d
+          }
+        }
+    - name: Network reachability
+      shell: pwsh
+      run: |
+        $urls = [ordered]@{
+          'source tarball' = 'https://archive.mozilla.org/pub/thunderbird/candidates/153.9.0esr-candidates/build1/source/thunderbird-153.9.0esr.source.tar.xz'
+          'MozillaBuild'   = 'https://ftp.mozilla.org/pub/mozilla/libraries/win32/MozillaBuildSetup-Latest.exe'
+          'hg.mozilla.org' = 'https://hg.mozilla.org/releases/mozilla-esr153/raw-file/tip/Cargo.toml'
+          'taskcluster'    = 'https://firefoxci.taskcluster-artifacts.net/'
+          'rust dist'      = 'https://static.rust-lang.org/dist/channel-rust-stable.toml.sha256'
+          'msys2 repo'     = 'https://repo.msys2.org/msys/x86_64/'
+          'VS downloads'   = 'https://download.visualstudio.microsoft.com/'
+        }
+        foreach ($k in $urls.Keys) {
+          "  {0,-15} {1}" -f $k, (curl.exe -sI -o NUL --max-time 30 -w "HTTP %{http_code}  %{time_total}s" $urls[$k])
+        }
+        ""
+        curl.exe -s -o NUL -r 0-335544319 --max-time 120 -w "  download speed, 320 MB range of the source tarball: %{speed_download} B/s over %{time_total}s (HTTP %{http_code})`n" $urls['source tarball']
+    - name: Git line endings
+      shell: pwsh
+      run: git config --global core.autocrlf false
+    - name: Checkout
+      uses: actions/checkout@v7
+      with:
+        path: thunderbird-patches
+    - name: Install MozillaBuild (silent)
+      shell: pwsh
+      run: |
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        curl.exe -sSL -o MozillaBuildSetup.exe --retry 3 https://ftp.mozilla.org/pub/mozilla/libraries/win32/MozillaBuildSetup-Latest.exe
+        if ($LASTEXITCODE -ne 0) { throw "MozillaBuild download failed" }
+        "downloaded {0:N1} MB in {1:N1}s" -f ((Get-Item MozillaBuildSetup.exe).Length / 1MB), $sw.Elapsed.TotalSeconds
+        $sw.Restart()
+        $p = Start-Process -FilePath "$PWD\MozillaBuildSetup.exe" -ArgumentList '/S' -Wait -PassThru
+        "installer exit code $($p.ExitCode) after {0:N1}s" -f $sw.Elapsed.TotalSeconds
+        Get-ChildItem C:\mozilla-build | ForEach-Object { "  {0}" -f $_.Name }
+    - name: MozillaBuild shell
+      shell: cmd
+      run: |
+        set USE_MINTTY=0
+        call C:\mozilla-build\start-shell.bat -where %CD%\thunderbird-patches -c "bash .github/workflows/probe-shell.sh"
+        exit /b %ERRORLEVEL%
+    - name: Exit code propagation (expected to fail with exit code 7)
+      id: exitcode
+      continue-on-error: true
+      shell: cmd
+      run: |
+        set USE_MINTTY=0
+        call C:\mozilla-build\start-shell.bat -c "exit 7"
+        exit /b %ERRORLEVEL%
+    - name: Check exit code propagation
+      shell: pwsh
+      run: |
+        "exit-code test outcome: ${{ steps.exitcode.outcome }}"
+        if ("${{ steps.exitcode.outcome }}" -ne "failure") { throw "Exit codes are not propagated through start-shell.bat" }
+    - name: Disk after install
+      shell: pwsh
+      run: Get-Volume | Where-Object DriveLetter | Sort-Object DriveLetter | ForEach-Object { "  {0}:  free {1,7:N1} GB" -f $_.DriveLetter, ($_.SizeRemaining / 1GB) }
+
+  probe-arm:
+    name: Probe windows-11-arm
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    steps:
+    - name: Machine
+      shell: pwsh
+      run: |
+        $cs = Get-CimInstance Win32_ComputerSystem
+        $os = Get-CimInstance Win32_OperatingSystem
+        $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+        "CPU:            $($cpu.Name)"
+        "Logical CPUs:   $($cs.NumberOfLogicalProcessors)"
+        "RAM GB:         $([math]::Round($cs.TotalPhysicalMemory / 1GB, 1))"
+        "OS:             $($os.Caption) build $($os.BuildNumber)"
+        "Arch:           $env:PROCESSOR_ARCHITECTURE"
+        ""
+        "Volumes:"
+        Get-Volume | Where-Object DriveLetter | Sort-Object DriveLetter | ForEach-Object {
+          "  {0}:  size {1,7:N1} GB   free {2,7:N1} GB   ({3})" -f $_.DriveLetter, ($_.Size / 1GB), ($_.SizeRemaining / 1GB), $_.FileSystemType
+        }
+        ""
+        "Versions:"
+        "  git:     $(git --version)  autocrlf(system/global)=$(git config --system core.autocrlf)/$(git config --global core.autocrlf)"
+        "  python:  $(python --version 2>&1) arch=$(python -c 'import platform; print(platform.machine())' 2>&1)"
+        "  rustup:  $(rustup --version 2>&1 | Select-Object -First 1)"
+        "  node:    $(node --version)"
+        "  Visual Studio: $((Get-ChildItem "$env:ProgramFiles\Microsoft Visual Studio" -Directory -ErrorAction SilentlyContinue).Name -join ', ')"
