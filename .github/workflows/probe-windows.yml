@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
   # Run on pushes to CI branches while this file is being worked on
   push:
-    branches: '[ci/**]'
+    branches: 'ci/**'
     paths: '.github/workflows/probe-*.yml'
 
 jobs:
