@@ -1,0 +1,94 @@
+name: Windows build
+
+# Builds Betterbird for Windows on a GitHub-hosted x64 runner with the project's
+# own build-one-off.sh, and uploads the installer as a build artifact.
+# Part of the Windows-on-ARM64 effort (#417).
+
+on:
+  # Manual run
+  workflow_dispatch:
+    inputs:
+      version:
+        default: "153"
+        required: true
+        type: choice
+        options: ["140", "153"]
+  # Run on pushes to CI branches
+  push:
+    branches: 'ci/**'
+    paths:
+      - '.github/workflows/windows.yml'
+      - '.github/workflows/windows-build.sh'
+      - 'build/build-one-off.sh'
+
+env:
+  VERSION: "${{ inputs.version && inputs.version || '153' }}"
+  # On GitHub's Windows runners the workspace drive D: has some 220 GB free while C: has only
+  # ~25 GB, so the build tree lives on D:, as does Mozilla's toolchain state directory (.mozbuild).
+  BUILD_ROOT: 'D:\bb'
+  MOZBUILD_STATE_PATH: 'D:\bb\mozbuild'
+  MACH_HIDE_DEV_DRIVE_SUGGESTION: "1"
+  # Standard runners have 4 vCPUs and 16 GB of RAM; the -j16 in the version mozconfig
+  # is sized for the maintainers' hardware.
+  JOBS: "-j5"
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 350
+    steps:
+    - name: Git line endings
+      # The runner's git defaults to core.autocrlf=true, which would turn the build
+      # scripts and all patches into CRLF.
+      shell: pwsh
+      run: git config --global core.autocrlf false
+    - name: Checkout
+      uses: actions/checkout@v7
+      with:
+        path: thunderbird-patches
+    - name: Install MozillaBuild
+      shell: pwsh
+      run: |
+        curl.exe -sSL -o MozillaBuildSetup.exe --retry 3 https://ftp.mozilla.org/pub/mozilla/libraries/win32/MozillaBuildSetup-Latest.exe
+        if ($LASTEXITCODE -ne 0) { throw "MozillaBuild download failed" }
+        $p = Start-Process -FilePath "$PWD\MozillaBuildSetup.exe" -ArgumentList '/S' -Wait -PassThru
+        if ($p.ExitCode -ne 0) { throw "MozillaBuild installer exited with code $($p.ExitCode)" }
+        "MozillaBuild $(Get-Content C:\mozilla-build\VERSION) installed"
+    - name: Prepare build root
+      shell: pwsh
+      run: |
+        # build-one-off.sh expects to sit next to a directory named thunderbird-patches,
+        # and builds in its own directory.
+        New-Item -ItemType Directory -Force $env:BUILD_ROOT | Out-Null
+        robocopy "$env:GITHUB_WORKSPACE\thunderbird-patches" "$env:BUILD_ROOT\thunderbird-patches" /E /NFL /NDL /NJH /NJS /NP | Out-Null
+        if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE" }
+        Copy-Item "$env:BUILD_ROOT\thunderbird-patches\build\build-one-off.sh" $env:BUILD_ROOT
+    - name: Build
+      shell: cmd
+      run: |
+        set USE_MINTTY=0
+        set MOZCONFIG=%BUILD_ROOT%\mozconfig-ci
+        call C:\mozilla-build\start-shell.bat -where %BUILD_ROOT% -c "bash thunderbird-patches/.github/workflows/windows-build.sh %VERSION%"
+        exit /b %ERRORLEVEL%
+    - name: Collect results
+      if: always()
+      shell: pwsh
+      run: |
+        $out = "$env:BUILD_ROOT\out"
+        New-Item -ItemType Directory -Force $out | Out-Null
+        Copy-Item "$env:BUILD_ROOT\resources.log" $out -ErrorAction SilentlyContinue
+        Get-ChildItem "$env:BUILD_ROOT\thunderbird-*\obj-*\dist\install\sea" -Filter '*.installer.exe' -ErrorAction SilentlyContinue |
+          Copy-Item -Destination $out
+        Get-ChildItem "$env:BUILD_ROOT\thunderbird-*\obj-*\dist" -Filter '*.zip' -ErrorAction SilentlyContinue |
+          Copy-Item -Destination $out
+        $installers = Get-ChildItem $out -Filter '*.installer.exe'
+        Get-ChildItem $out | ForEach-Object { "  {0}  {1:N1} MB" -f $_.Name, ($_.Length / 1MB) }
+        $installers | Get-FileHash -Algorithm SHA256 | ForEach-Object { "  SHA256 $($_.Hash)  $([IO.Path]::GetFileName($_.Path))" }
+        if (-not $installers) { throw "No installer was produced" }
+    - name: Upload installer
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: betterbird-${{ env.VERSION }}-windows-x86_64
+        path: ${{ env.BUILD_ROOT }}\out
+        if-no-files-found: error
