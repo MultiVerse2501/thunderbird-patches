@@ -62,6 +62,8 @@ jobs:
         New-Item -ItemType Directory -Force $env:BUILD_ROOT | Out-Null
         robocopy "$env:GITHUB_WORKSPACE\thunderbird-patches" "$env:BUILD_ROOT\thunderbird-patches" /E /NFL /NDL /NJH /NJS /NP | Out-Null
         if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE" }
+        # robocopy reports "files copied" as exit code 1; don't let the step end with it.
+        $global:LASTEXITCODE = 0
         Copy-Item "$env:BUILD_ROOT\thunderbird-patches\build\build-one-off.sh" $env:BUILD_ROOT
     - name: Build
       shell: cmd

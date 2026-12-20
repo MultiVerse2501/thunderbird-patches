@@ -20,6 +20,12 @@ log "build root: $ROOT  version: $VER  jobs: $JOBS"
   echo
   echo "# CI-only additions, see .github/workflows/windows-build.sh"
   echo "mk_add_options MOZ_MAKE_FLAGS=\"$JOBS\""
+  # The mozconfig hard-codes the MSVC redistributables at the path they have on the
+  # maintainers' build machine, and configure rejects any other as "Invalid Win32 Redist
+  # directory". --with-redist makes configure take them, for whichever CPU is being
+  # targeted, from the Visual Studio that mach bootstrap installs.
+  echo "export WIN32_REDIST_DIR="
+  echo "ac_add_options --with-redist"
 } > "$ROOT/mozconfig-ci"
 log "mozconfig ($MOZCONFIG):"
 cat "$ROOT/mozconfig-ci"
