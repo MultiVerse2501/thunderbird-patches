@@ -24,7 +24,7 @@ log "build root: $ROOT  version: $VER  jobs: $JOBS"
   # maintainers' build machine, and configure rejects any other as "Invalid Win32 Redist
   # directory". --with-redist makes configure take them, for whichever CPU is being
   # targeted, from the Visual Studio that mach bootstrap installs.
-  echo "export WIN32_REDIST_DIR="
+  echo "unset WIN32_REDIST_DIR"
   echo "ac_add_options --with-redist"
 } > "$ROOT/mozconfig-ci"
 log "mozconfig ($MOZCONFIG):"

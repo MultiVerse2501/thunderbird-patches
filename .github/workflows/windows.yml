@@ -29,8 +29,8 @@ env:
   MOZBUILD_STATE_PATH: 'D:\bb\mozbuild'
   MACH_HIDE_DEV_DRIVE_SUGGESTION: "1"
   # Standard runners have 4 vCPUs and 16 GB of RAM; the -j16 in the version mozconfig
-  # is sized for the maintainers' hardware.
-  JOBS: "-j5"
+  # is sized for the maintainers' hardware. -j4 is what mach would pick by itself.
+  JOBS: "-j4"
 
 jobs:
   build:
@@ -79,9 +79,9 @@ jobs:
         $out = "$env:BUILD_ROOT\out"
         New-Item -ItemType Directory -Force $out | Out-Null
         Copy-Item "$env:BUILD_ROOT\resources.log" $out -ErrorAction SilentlyContinue
-        Get-ChildItem "$env:BUILD_ROOT\thunderbird-*\obj-*\dist\install\sea" -Filter '*.installer.exe' -ErrorAction SilentlyContinue |
+        Get-ChildItem "$env:BUILD_ROOT\*\obj-*\dist\install\sea" -Filter '*.installer.exe' -ErrorAction SilentlyContinue |
           Copy-Item -Destination $out
-        Get-ChildItem "$env:BUILD_ROOT\thunderbird-*\obj-*\dist" -Filter '*.zip' -ErrorAction SilentlyContinue |
+        Get-ChildItem "$env:BUILD_ROOT\*\obj-*\dist" -Filter '*.zip' -ErrorAction SilentlyContinue |
           Copy-Item -Destination $out
         $installers = Get-ChildItem $out -Filter '*.installer.exe'
         Get-ChildItem $out | ForEach-Object { "  {0}  {1:N1} MB" -f $_.Name, ($_.Length / 1MB) }
