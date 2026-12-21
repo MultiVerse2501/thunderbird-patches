@@ -19,6 +19,7 @@ on:
     paths:
       - '.github/workflows/windows.yml'
       - '.github/workflows/windows-build.sh'
+      - '.github/workflows/windows-sample.ps1'
       - 'build/build-one-off.sh'
 
 env:
@@ -46,6 +47,27 @@ jobs:
       uses: actions/checkout@v7
       with:
         path: thunderbird-patches
+    - name: Remove the preinstalled Visual Studio
+      shell: pwsh
+      run: |
+        # The image ships Visual Studio 2026, whose C++ standard library requires Clang 22. The build
+        # uses the Clang 21 that mach bootstrap installs along with a matching copy of Visual Studio,
+        # but Rust build scripts that compile C/C++ with the `cc` crate look up the installed Visual
+        # Studio through the VS installer, and compile against its headers instead.
+        # Mirroring an empty directory is much faster than Remove-Item. The installer's registration
+        # is left behind; the `cc` crate skips instances whose files are missing.
+        $vs = "$env:ProgramFiles\Microsoft Visual Studio"
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        $empty = "$env:RUNNER_TEMP\empty"
+        New-Item -ItemType Directory -Force $empty | Out-Null
+        robocopy $empty $vs /MIR /XJ /NFL /NDL /NJH /NJS /NP | Out-Null
+        $global:LASTEXITCODE = 0
+        Remove-Item -LiteralPath $vs -Recurse -Force -ErrorAction SilentlyContinue
+        "removed in {0:N0} s; directory still present: {1}" -f $sw.Elapsed.TotalSeconds, (Test-Path $vs)
+        if (Get-ChildItem "$vs\*\VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt" -ErrorAction SilentlyContinue) {
+          throw "Visual Studio is still installed"
+        }
+        "C: free afterwards: {0:N1} GB" -f ((Get-Volume -DriveLetter C).SizeRemaining / 1GB)
     - name: Install MozillaBuild
       shell: pwsh
       run: |

@@ -1,9 +1,9 @@
 #!/bin/bash
 # Runs inside the MozillaBuild shell on a GitHub Windows runner, see windows.yml.
 #
-# Drives the project's own build-one-off.sh, which is left untouched: CI-only
-# settings go into a separate mozconfig selected through $MOZCONFIG, which takes
-# precedence over the mozconfig build-one-off.sh copies into the source tree.
+# Drives the project's own build-one-off.sh. CI-only settings go into a separate
+# mozconfig selected through $MOZCONFIG, which takes precedence over the mozconfig
+# build-one-off.sh copies into the source tree.
 
 ROOT="$(pwd)"   # build root, set through start-shell.bat -where
 VER="${1:?version, e.g. 153}"
@@ -34,9 +34,10 @@ log "disk before:"
 df -h /d | tail -1
 
 # Resource sampler; its output is uploaded with the build results.
+SAMPLER_PS1="$(cygpath -w "$ROOT/thunderbird-patches/.github/workflows/windows-sample.ps1")"
 (
   while true; do
-    echo "$(date '+%H:%M:%S')  $(awk '/MemTotal/ {t=$2} /MemAvailable/ {a=$2} END {printf "RAM in use %5d of %d MB", (t-a)/1024, t/1024}' /proc/meminfo)  |  $(df -k /d | awk 'NR==2 {printf "D: used %d GB, free %d GB", $3/1048576, $4/1048576}')"
+    echo "$(date '+%H:%M:%S')  $(/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$SAMPLER_PS1" | tail -1)  |  $(df -k /d | awk 'NR==2 {printf "D: used %d GB, free %d GB", $3/1048576, $4/1048576}')"
     sleep 60
   done
 ) > "$ROOT/resources.log" 2>&1 &
@@ -48,6 +49,7 @@ start=$(date +%s)
 status=$?
 
 log "build-one-off.sh exited with status $status after $(( ($(date +%s) - start) / 60 )) minutes"
+log "lowest free RAM seen: $(awk 'NF > 3 { if (min == "" || $2 < min) min = $2 } END { print (min == "" ? "no samples" : min " MB") }' "$ROOT/resources.log")"
 log "disk after:"
 df -h /d | tail -1
 exit $status
