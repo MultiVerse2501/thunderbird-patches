@@ -108,13 +108,20 @@ fi
 if ! [ -d comm/patches ]; then
   mkdir comm/patches
 fi
-cp ../thunderbird-patches/$VERSION/series$MOZU           patches/series
-cp ../thunderbird-patches/$VERSION/series           comm/patches/series
-cp ../thunderbird-patches/$VERSION/branding/*.patch comm/patches/
-cp ../thunderbird-patches/$VERSION/bugs/*.patch     comm/patches/
-cp ../thunderbird-patches/$VERSION/features/*.patch comm/patches/
-cp ../thunderbird-patches/$VERSION/misc/*.patch     comm/patches/
-mv comm/patches/*$MOZ.patch patches/
+cp ../thunderbird-patches/$VERSION/series$MOZU patches/series
+cp ../thunderbird-patches/$VERSION/series      comm/patches/series
+# The series files name the patches by subdirectory, e.g. branding/01-branding.patch.
+# The patches suffixed $MOZ are for the Mozilla repository and go to patches/,
+# the rest is for the comm repository and goes to comm/patches/.
+for dir in branding bugs cherrypicks features misc; do
+  mkdir -p patches/$dir comm/patches/$dir
+  for patch in ../thunderbird-patches/$VERSION/$dir/*.patch; do
+    case $(basename "$patch") in
+      *$MOZ.patch) cp "$patch" patches/$dir ;;
+      *)           cp "$patch" comm/patches/$dir ;;
+    esac
+  done
+done
 
 echo
 echo "======================================================="
